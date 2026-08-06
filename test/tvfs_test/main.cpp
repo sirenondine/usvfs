@@ -25,6 +25,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 
 #include <test_helpers.h>
 
+#include <array>
 #include <climits>
 #include <fstream>
 #include <iostream>
@@ -951,6 +952,52 @@ TEST_F(USVFSTestAuto, DirectoryLinkedThroughShortNamePathIsListedThroughBothForm
                                   static_cast<PUNICODE_STRING>(fileName), TRUE));
     usvfs::hook_NtClose(hdl);
   }
+}
+
+TEST_F(USVFSTestAuto, CanBulkImportResolvedLinks)
+{
+  static LPCWSTR outFile = LR"(C:\snapshot-notepad.exe)";
+  static LPCWSTR outDir  = LR"(C:\snapshot-logs)";
+  const std::array<usvfsVirtualMapping, 2> mappings{{
+      {REAL_DIRW, outDir, LINKFLAG_DIRECTORY},
+      {REAL_FILEW, outFile, 0},
+  }};
+
+  ASSERT_EQ(TRUE, usvfsVirtualLinkMappings(mappings.data(), mappings.size()));
+  ASSERT_NE(INVALID_FILE_ATTRIBUTES, usvfs::hook_GetFileAttributesW(outFile));
+  ASSERT_NE(INVALID_FILE_ATTRIBUTES, usvfs::hook_GetFileAttributesW(outDir));
+  ASSERT_EQ(0UL, usvfs::hook_GetFileAttributesW(outFile) & FILE_ATTRIBUTE_DIRECTORY);
+  ASSERT_NE(0UL, usvfs::hook_GetFileAttributesW(outDir) & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+TEST_F(USVFSTestAuto, BulkImportRejectsInvalidEntriesBeforeMutation)
+{
+  static LPCWSTR outFile = LR"(C:\snapshot-invalid.exe)";
+  const std::array<usvfsVirtualMapping, 2> mappings{{
+      {REAL_FILEW, outFile, 0},
+      {nullptr, LR"(C:\never-created.exe)", 0},
+  }};
+
+  ASSERT_EQ(FALSE, usvfsVirtualLinkMappings(mappings.data(), mappings.size()));
+  ASSERT_EQ(INVALID_FILE_ATTRIBUTES, usvfs::hook_GetFileAttributesW(outFile));
+}
+
+TEST_F(USVFSTestAuto, BulkImportThroughShortNamePathIsFoundThroughBothForms)
+{
+  const std::wstring shortDirectory = shortPathOf(ALIASED_DIRW);
+  if (shortDirectory == ALIASED_DIRW) {
+    GTEST_SKIP() << ALIASED_DIRW << " has no 8.3 alias";
+  }
+  const std::wstring shortFile = shortDirectory + L"\\" + ALIASED_DIR_FILE_NAMEW;
+  const std::array<usvfsVirtualMapping, 1> mappings{{
+      {REAL_FILEW, shortFile.c_str(), 0},
+  }};
+
+  ASSERT_EQ(TRUE, usvfsVirtualLinkMappings(mappings.data(), mappings.size()));
+
+  const DWORD attributes = ::GetFileAttributesW(REAL_FILEW);
+  EXPECT_EQ(attributes, usvfs::hook_GetFileAttributesW(ALIASED_DIR_FILEW));
+  EXPECT_EQ(attributes, usvfs::hook_GetFileAttributesW(shortFile.c_str()));
 }
 
 int main(int argc, char** argv)
